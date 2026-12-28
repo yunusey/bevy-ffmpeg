@@ -233,6 +233,7 @@ fn sync_engine_state(
             }
             (TrackState::Playing | TrackState::Paused | TrackState::Ended, _, _, Some(seek)) => {
                 let Some(pts) = media_engine.seconds_in_pts(*track_id, seek) else {
+                    video_player.seek_to = None;
                     continue;
                 };
                 let Some(mut clock) = clock else {

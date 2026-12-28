@@ -22,7 +22,7 @@ pub enum WorkerMessage {
     Initialized {
         width: u32,
         height: u32,
-        duration: i64,
+        duration: Option<i64>,
         pool: FramePool,
         time_base: ffmpeg::Rational,
         start_pts: i64,

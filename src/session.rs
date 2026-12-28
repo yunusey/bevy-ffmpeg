@@ -19,7 +19,7 @@ pub struct VideoState {
 
     pub width: u32,
     pub height: u32,
-    pub duration: i64,
+    pub duration: Option<i64>,
 
     pub time_base: ffmpeg::Rational,
     pub start_pts: i64,
@@ -93,8 +93,6 @@ pub fn load_media_session(source: &str) -> Result<MediaSession, ffmpeg::Error> {
         let decoder = context.decoder().video()?;
         let width = decoder.width();
         let height = decoder.height();
-        let duration = stream.duration();
-
         let scaler = ffmpeg::software::scaling::Context::get(
             decoder.format(),
             width,
@@ -106,6 +104,14 @@ pub fn load_media_session(source: &str) -> Result<MediaSession, ffmpeg::Error> {
         )?;
 
         let time_base = stream.time_base();
+        // MKV streams have no duration of their own, so fall back to the container's.
+        let duration = match (stream.duration(), input_format_ctx.duration()) {
+            (ffmpeg::ffi::AV_NOPTS_VALUE, ffmpeg::ffi::AV_NOPTS_VALUE) => None,
+            (ffmpeg::ffi::AV_NOPTS_VALUE, container) => {
+                Some(container.rescale(TIME_BASE, time_base))
+            }
+            (stream, _) => Some(stream),
+        };
         let start_pts = stream.start_time();
 
         Some(VideoState {
