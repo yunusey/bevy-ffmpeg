@@ -1,4 +1,4 @@
-use super::frame_pool::FramePool;
+use super::frame_pool::FrameSource;
 use ffmpeg::rescale::{Rescale, TIME_BASE};
 use ffmpeg_next as ffmpeg;
 use std::ptr;
@@ -148,7 +148,7 @@ pub fn read_packet(session: &mut MediaSession) -> Result<Packet, ffmpeg::Error> 
 
 pub(crate) fn try_receive_frame(
     session: &mut MediaSession,
-    pool: &FramePool,
+    frame_source: &FrameSource,
     discard_before: Option<i64>,
 ) -> Result<DecodeEvent, ffmpeg::Error> {
     let video = match &mut session.video {
@@ -171,7 +171,7 @@ pub(crate) fn try_receive_frame(
                     }
                 };
             }
-            if let Ok(mut buffer) = pool.get() {
+            if let Ok(mut buffer) = frame_source.get() {
                 let mut rgb_frame = create_video_frame_from_buffer(
                     video.width,
                     video.height,

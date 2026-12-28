@@ -1,9 +1,21 @@
 use crossbeam_channel::{Receiver, RecvError, SendError, Sender, bounded};
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FramePool {
     free_rx: Receiver<Vec<u8>>,
     free_tx: Sender<Vec<u8>>,
+}
+
+/// Holds no sender, so a blocked `get` fails once the `FramePool` is dropped.
+#[derive(Debug, Clone)]
+pub struct FrameSource {
+    free_rx: Receiver<Vec<u8>>,
+}
+
+impl FrameSource {
+    pub fn get(&self) -> Result<Vec<u8>, RecvError> {
+        self.free_rx.recv()
+    }
 }
 
 impl FramePool {
@@ -25,8 +37,10 @@ impl FramePool {
         }
     }
 
-    pub fn get(&self) -> Result<Vec<u8>, RecvError> {
-        return self.free_rx.recv();
+    pub fn source(&self) -> FrameSource {
+        FrameSource {
+            free_rx: self.free_rx.clone(),
+        }
     }
 
     pub fn recycle(&self, buf: Vec<u8>) -> Result<(), SendError<Vec<u8>>> {

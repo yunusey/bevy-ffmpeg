@@ -1,9 +1,9 @@
-use super::frame_pool::FramePool;
+use super::frame_pool::{FramePool, FrameSource};
 use super::session::{
     DecodeEvent, MediaSession, Packet, VideoFrame, load_media_session, read_packet, seek_pts,
     try_receive_frame,
 };
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use ffmpeg_next as ffmpeg;
 
 pub struct WorkerHandle {
@@ -46,7 +46,7 @@ pub fn spawn_worker_thread() -> WorkerHandle {
 
 fn worker_loop(cmd_rx: Receiver<WorkerCommand>, msg_tx: Sender<WorkerMessage>) {
     let mut session: Option<MediaSession> = None;
-    let mut frame_pool: Option<FramePool> = None;
+    let mut frame_source: Option<FrameSource> = None;
 
     let mut playing = false;
     let mut pending_seek: Option<i64> = None;
@@ -55,18 +55,32 @@ fn worker_loop(cmd_rx: Receiver<WorkerCommand>, msg_tx: Sender<WorkerMessage>) {
 
     // The loop will first drain all the commands pushed to the queue, and then will decode exactly
     // one frame (if playing) and will check if there has been a new command pushed to the queue
-    // that needs to be processed. That is why we use the non-blocking `try_recv` over `recv`.
-    //
-    // TODO: If not playing, we should probably block until a new command is received. We are busy
-    // waiting right now.
+    // that needs to be processed. That is why we use the non-blocking `try_recv` over `recv`,
+    // unless there is nothing to decode.
     loop {
-        while let Ok(cmd) = cmd_rx.try_recv() {
+        loop {
+            let can_decode = session.is_some() && frame_source.is_some();
+            let wants_decode = playing || discard_before.is_some();
+            let idle = pending_seek.is_none() && !(can_decode && wants_decode);
+
+            let cmd = if idle {
+                cmd_rx.recv().map_err(TryRecvError::from)
+            } else {
+                cmd_rx.try_recv()
+            };
+            let cmd = match cmd {
+                Ok(cmd) => cmd,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            };
+
             match cmd {
                 WorkerCommand::Load(path) => match load_media_session(&path) {
                     Ok(s) => {
                         if let Some(video) = &s.video {
                             let pool =
                                 FramePool::new(10, (video.width * video.height * 4) as usize);
+                            frame_source = Some(pool.source());
                             let time_base = video.time_base;
                             let start_pts = video.start_pts;
                             msg_tx
@@ -74,12 +88,11 @@ fn worker_loop(cmd_rx: Receiver<WorkerCommand>, msg_tx: Sender<WorkerMessage>) {
                                     width: video.width,
                                     height: video.height,
                                     duration: video.duration,
-                                    pool: pool.clone(),
+                                    pool,
                                     time_base,
                                     start_pts,
                                 })
                                 .ok();
-                            frame_pool = Some(pool);
                         };
                         session = Some(s);
                         flushing = false;
@@ -117,9 +130,9 @@ fn worker_loop(cmd_rx: Receiver<WorkerCommand>, msg_tx: Sender<WorkerMessage>) {
         // If we are playing or we need to keep decoding until some PTS (during seek), keep decoding.
         if (playing || discard_before.is_some())
             && let Some(s) = session.as_mut()
-            && let Some(pool) = &frame_pool
+            && let Some(source) = &frame_source
         {
-            match try_receive_frame(s, pool, discard_before) {
+            match try_receive_frame(s, source, discard_before) {
                 // There is a readily available frame. Send it.
                 Ok(DecodeEvent::Frame(frame)) => {
                     // We were seeking and we finally have a frame during/after `discard_before` so
