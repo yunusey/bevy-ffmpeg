@@ -208,7 +208,7 @@ impl MediaEngine {
                         track.worker_state = TrackState::Ready;
                         track.frame_pool = Some(pool);
                         track.size = Some((width, height));
-                        track.duration = Some(duration);
+                        track.duration = duration;
                         track.time_base = Some(time_base);
                         track.start_pts = Some(start_pts);
                     }
